@@ -108,3 +108,93 @@ class DeskTests(unittest.TestCase):
             result = desk.submit(drawing("needle"), None)["verdicts"][0]["result"]
             self.assertGreater(result["area"], 0)
             self.assertEqual(len(result["ids"]), 8)
+
+
+class CabinetScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.desk = Desk(Store(Path(self.temp.name) / "test.sqlite3"))
+        cabinets = self.desk.bootstrap()["cabinets"]
+        self.cabinet_a, self.cabinet_b = (cabinet["id"] for cabinet in cabinets)
+        self.refs_a = {ref["id"] for ref in cabinets[0]["refs"]}
+        self.refs_b = {ref["id"] for ref in cabinets[1]["refs"]}
+
+    def test_scope_uses_only_each_cabinet_own_references_under_shared_taxon(self):
+        case = self.desk.submit(drawing("needle"), "巡展试片", scope=[self.cabinet_a])
+        verdict_a = case["verdicts"][0]
+        self.assertEqual(set(verdict_a["reference_ids"]), self.refs_a)
+        verdict_b = self.desk.rerun(case["id"], [self.cabinet_b])["verdicts"][0]
+        self.assertEqual(set(verdict_b["reference_ids"]), self.refs_b)
+        # The shared taxon name resolves to a different original drawing per cabinet.
+        self.assertNotEqual(verdict_a["result"]["candidates"][0]["reference_id"],
+                            verdict_b["result"]["candidates"][0]["reference_id"])
+        self.assertEqual(verdict_a["result"]["candidates"][0]["taxon"],
+                         verdict_b["result"]["candidates"][0]["taxon"])
+        self.assertEqual(verdict_a["scope"]["cabinets"][0]["id"], self.cabinet_a)
+
+    def test_cabinet_without_close_enough_reference_still_rejects(self):
+        outside = self.desk.submit(drawing("outside"), "库外宽形", scope=[self.cabinet_b])
+        verdict = outside["verdicts"][0]
+        self.assertEqual("outside", verdict["result"]["state"])
+        self.assertIsNone(verdict["result"]["suggested"])
+        self.assertEqual(set(verdict["reference_ids"]), self.refs_b)
+
+    def test_empty_cabinet_is_rejected_as_empty_scope(self):
+        new_id = self.desk.create_cabinet("临时空柜")["cabinet"]["id"]
+        verdict = self.desk.submit(drawing("needle"), "空柜试片", scope=[new_id])["verdicts"][0]
+        self.assertEqual("empty", verdict["result"]["state"])
+        self.assertEqual([], verdict["reference_ids"])
+        self.assertEqual("临时空柜", verdict["scope"]["cabinets"][0]["title"])
+
+    def test_missing_or_malformed_scope_is_rejected(self):
+        case = self.desk.submit(drawing("needle"), "试片")
+        with self.assertRaises(DeskError) as missing:
+            self.desk.rerun(case["id"], ["cabinet-gone"])
+        self.assertEqual(404, missing.exception.status)
+        with self.assertRaises(DeskError):
+            self.desk.rerun(case["id"], "cabinet-a")
+        with self.assertRaises(DeskError):
+            self.desk.rerun(case["id"], [123])
+
+    def test_no_scope_defaults_to_whole_library(self):
+        verdict = self.desk.submit(drawing("needle"), "全馆试片")["verdicts"][0]
+        self.assertEqual({"mode": "all", "cabinets": []}, verdict["scope"])
+        self.assertEqual(8, len(verdict["reference_ids"]))
+
+    def test_roster_changes_never_alter_saved_judgement_scope(self):
+        case = self.desk.submit(drawing("needle"), "巡展试片", scope=[self.cabinet_a])
+        original = case["verdicts"][0]
+        original_title = original["scope"]["cabinets"][0]["title"]
+        original_ids = list(original["reference_ids"])
+        # Rename, move a reference out, and finally remove the cabinet.
+        self.desk.rename_cabinet(self.cabinet_a, "改名后的主题柜")
+        self.desk.set_membership(self.cabinet_a, "reed-1", False)
+        self.desk.remove_cabinet(self.cabinet_a)
+        reloaded = Desk(Store(Path(self.temp.name) / "test.sqlite3")).load(case["id"])
+        saved = reloaded["verdicts"][-1]
+        self.assertEqual(original_title, saved["scope"]["cabinets"][0]["title"])
+        self.assertEqual(original_ids, saved["reference_ids"])
+        self.assertEqual(8, len(self.desk.bootstrap()["references"]))
+
+    def test_membership_and_multi_cabinet_scope(self):
+        self.desk.set_membership(self.cabinet_b, "reed-1", True)
+        cards = {card["id"]: card for card in self.desk.bootstrap()["cabinets"]}
+        self.assertIn("reed-1", {ref["id"] for ref in cards[self.cabinet_b]["refs"]})
+        verdict = self.desk.submit(
+            drawing("needle"), "两柜合判",
+            scope=[self.cabinet_a, self.cabinet_b])["verdicts"][0]
+        # Union of both rosters, deduplicated.
+        expected = self.refs_a | self.refs_b | {"reed-1"}
+        self.assertEqual(expected, set(verdict["reference_ids"]))
+        self.assertEqual(2, len(verdict["scope"]["cabinets"]))
+        self.desk.set_membership(self.cabinet_b, "reed-1", False)
+
+    def test_legacy_verdict_without_scope_column_reports_library_scope(self):
+        # Simulate rows written by the pre-cabinet schema, then migrate on reopen.
+        case_id = self.desk.submit(drawing("needle"), "旧库试片")["id"]
+        with self.desk.store.connection() as db:
+            db.execute("UPDATE verdicts SET scope = NULL")
+        reloaded = Desk(Store(Path(self.temp.name) / "test.sqlite3"))
+        for verdict in reloaded.load(case_id)["verdicts"]:
+            self.assertEqual("all", verdict["scope"]["mode"])

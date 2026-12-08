@@ -66,11 +66,30 @@ def main():
         page.locator("#case-list option").nth(1).wait_for(state="attached")
         page.select_option("#case-list", index=1)
         expect(page.locator("#outcome")).to_contain_text("候选建议 · 圆幕叶")
+        # Cabinet-scoped re-judgement: shared taxon names, each cabinet's own originals.
+        page.locator("#cabinets-panel").evaluate("node => node.open = true")
+        expect(page.locator("#scope-list input")).to_have_count(2)
+        page.locator("#scope-list input").nth(0).check()
+        page.click("#rerun")
+        expect(page.locator("#verdict-scope")).to_contain_text("林缘细叶主题柜")
+        expect(page.locator("#verdict-scope")).to_contain_text("采用参照原图 4 张")
+        expect(page.locator("#candidates .candidate span").first).to_contain_text("澄针叶")
+        # A fresh empty cabinet has no usable originals, so the judgement is refused.
+        page.fill("#cabinet-title", "临展空柜")
+        page.locator("#cabinet-create button").click()
+        page.locator("#scope-list input").nth(2).wait_for(state="attached")
+        page.locator("#scope-list input").nth(0).uncheck()
+        page.locator("#scope-list input").nth(2).check()
+        page.click("#rerun")
+        expect(page.locator("#outcome")).to_contain_text("参考库为空")
+        # Roster edits never rewrite the scope snapshot of the saved run above.
+        page.select_option("#verdict-list", index=1)
+        expect(page.locator("#verdict-scope")).to_contain_text("林缘细叶主题柜")
         if screenshot := os.environ.get("LEAFPROFILE_SCREENSHOT"):
             page.screenshot(path=screenshot, full_page=True)
         draw_with_pointer(page)
         browser.close()
-    print("browser flow: refused → evidence → enrollment → rejudged → history → reload → pointer drawing")
+    print("browser flow: refused → evidence → enrollment → rejudged → history → cabinet scope → empty refusal → pointer drawing")
 
 
 if __name__ == "__main__":

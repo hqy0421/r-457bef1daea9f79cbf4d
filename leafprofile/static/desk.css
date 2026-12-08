@@ -47,6 +47,19 @@ details label { display: block; margin-top: 8px; }
 .candidate span + span { font-variant-numeric: tabular-nums; color: var(--quiet); }
 .evidence { display: grid; gap: 6px; margin-top: 10px; }
 .evidence button { text-align: left; font-size: .88rem; }
+.scope-box { border: 1px solid var(--line); border-radius: 9px; margin: 14px 0 0; padding: 10px 14px 12px; }
+.scope-box legend { padding: 0 6px; color: var(--green); font-size: .88rem; font-weight: 600; }
+.check-list { display: grid; gap: 6px; }
+.check-item { display: flex; align-items: center; gap: 8px; font-size: .88rem; }
+.check-item input { width: auto; }
+.scope-line { margin: 6px 0 0; }
+.cabinet-list { display: grid; gap: 10px; margin-top: 10px; }
+.cabinet-card { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+.cabinet-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.cabinet-heading .small { font-size: .78rem; padding: .28em .55em; white-space: nowrap; }
+.member-list { display: grid; gap: 4px; max-height: 210px; overflow: auto; }
+#cabinet-create { margin-top: 8px; }
+#cabinet-create input { flex: 1; }
 footer { padding: 16px 0 24px; }
 @media (max-width: 850px) {
   .workbench { grid-template-columns: minmax(0, 1fr); }

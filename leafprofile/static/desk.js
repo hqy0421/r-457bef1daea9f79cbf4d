@@ -14,9 +14,11 @@ let mode = "outline", pending = [], edits = [], candidateIndex = 0, channel = "p
 let data = null, busy = false;
 
 async function request(path, payload) {
-  const response = await fetch(path, payload === undefined ? {} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
-  });
+  const options = payload === undefined ? {} :
+    {method: payload.method ?? "POST",
+     headers: {"Content-Type": "application/json"},
+     body: JSON.stringify({...payload, method: undefined})};
+  const response = await fetch(path, options);
   const value = await response.json();
   if (!response.ok) throw new Error(value.error || "服务请求失败。");
   return value;
@@ -47,6 +49,80 @@ async function loadLists() {
   el("case-list").value = activeCase?.id ?? "";
   el("taxon").replaceChildren(option("", "由讲解员选择标本类"),
     ...Object.entries(data.taxa).map(([id, title]) => option(id, title)));
+  renderScopeChoices();
+  renderCabinets();
+}
+
+function selectedScope() {
+  return [...el("scope-list").querySelectorAll("input:checked")].map(input => input.value);
+}
+
+function scopeText(scope) {
+  if (!scope || scope.mode === "all" || !scope.cabinets?.length) return "全馆参照";
+  return scope.cabinets.map(item => item.title).join("、");
+}
+
+function renderScopeChoices() {
+  const previous = new Set(selectedScope());
+  el("scope-list").replaceChildren(...data.cabinets.map(cabinet => {
+    const label = document.createElement("label");
+    label.className = "check-item";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = cabinet.id;
+    input.checked = previous.has(cabinet.id);
+    const count = document.createElement("span");
+    count.textContent = cabinet.title + " · " + cabinet.refs.length + " 张参照";
+    label.append(input, count);
+    return label;
+  }));
+  el("scope-note").textContent = data.cabinets.length
+    ? "不勾选时使用全馆参照；勾选后只采用所选展柜各自可用的参照原图。"
+    : "当前没有展柜，判读使用全馆参照。";
+}
+
+function renderCabinets() {
+  const list = el("cabinet-list");
+  list.replaceChildren(...data.cabinets.map(cabinet => {
+    const card = document.createElement("div");
+    card.className = "cabinet-card";
+    const heading = document.createElement("div");
+    heading.className = "cabinet-heading";
+    const name = document.createElement("strong");
+    name.textContent = cabinet.title;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "small";
+    remove.textContent = "撤销展柜";
+    remove.onclick = () => perform(async () => {
+      await request("/api/cabinets/" + cabinet.id, {method: "DELETE"});
+      await loadLists();
+      status("展柜已撤销，参照原图和已保存判读均保留。");
+    });
+    heading.append(name, remove);
+    const memberIds = new Set(cabinet.refs.map(ref => ref.id));
+    const members = document.createElement("div");
+    members.className = "member-list";
+    for (const ref of data.references) {
+      const label = document.createElement("label");
+      label.className = "check-item";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = memberIds.has(ref.id);
+      input.onchange = () => perform(async () => {
+        await request("/api/cabinets/" + cabinet.id + "/membership",
+          {reference_id: ref.id, joined: input.checked});
+        await loadLists();
+        status((input.checked ? "已加入：" : "已移出：") + ref.title);
+      });
+      const text = document.createElement("span");
+      text.textContent = data.taxa[ref.taxon] + " · " + ref.title;
+      label.append(input, text);
+      members.append(label);
+    }
+    card.append(heading, members);
+    return card;
+  }));
 }
 
 function svgElement(svg, kind, attrs) {
@@ -115,6 +191,10 @@ function syncControls() {
   el("rerun").disabled = busy || !activeCase;
   el("add-ref").disabled = busy || !activeCase || Boolean(activeCase.enrolled);
   el("tools").hidden = Boolean(activeCase);
+  for (const input of el("scope-list").querySelectorAll("input")) input.disabled = busy;
+  el("cabinet-title").disabled = busy;
+  for (const input of el("cabinet-list").querySelectorAll("input")) input.disabled = busy;
+  for (const button of el("cabinet-list").querySelectorAll("button")) button.disabled = busy;
 }
 
 function draft(form, title) {
@@ -167,6 +247,10 @@ function renderResults() {
   outcome.textContent = !result ? "选择试片或绘制一张叶片，提交后查看判读。" :
     (result.suggested ? "候选建议 · " + data.taxa[result.suggested] : messages[result.state]) +
     " ｜ 分差 " + fmt(result.gap) + " ｜ 参照 " + activeVerdict.reference_ids.length + " 张";
+  el("verdict-scope").textContent = result
+    ? "本次范围 · " + scopeText(activeVerdict.scope) +
+      " ｜ 采用参照原图 " + activeVerdict.reference_ids.length + " 张"
+    : "";
   el("history").hidden = !result;
   el("enroll").hidden = !activeCase;
   el("add-ref").textContent = activeCase?.enrolled ? "已补录 · " + data.taxa[activeCase.enrolled.taxon] : "补录";
@@ -280,16 +364,26 @@ el("analyze").onsubmit = (event) => {
   if (activeCase) return;
   perform(async () => {
     if (pending.length) throw new Error("请先结束正在绘制的脉线。");
-    openCase(await request("/api/cases", {sketch, title: el("title").value}));
+    openCase(await request("/api/cases", {sketch, title: el("title").value, scope: selectedScope()}));
     await loadLists();
     status("观察稿及判读已存档。");
   });
 };
 el("rerun").onclick = () => perform(async () => {
-  openCase(await request("/api/cases/" + activeCase.id + "/rerun", {}));
+  openCase(await request("/api/cases/" + activeCase.id + "/rerun", {scope: selectedScope()}));
   await loadLists();
-  status("重判已存档，可以切回之前的判读。");
+  status("重判已存档，可在判读记录核对本次范围与采用的参照原图。");
 });
+el("cabinet-create").onsubmit = (event) => {
+  event.preventDefault();
+  perform(async () => {
+    const title = el("cabinet-title").value;
+    await request("/api/cabinets", {title});
+    el("cabinet-title").value = "";
+    await loadLists();
+    status("展柜已新增，可在柜单中勾选它可用的参照原图。");
+  });
+};
 el("enroll").onsubmit = (event) => {
   event.preventDefault();
   perform(async () => {

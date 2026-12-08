@@ -42,12 +42,18 @@
         <div class="form-row"><input id="title" maxlength="80" placeholder="未命名观察">
         <button class="primary" type="submit" id="submit">新建判读</button></div>
       </form>
+      <fieldset id="scope-box" class="scope-box">
+        <legend>本次判读的展柜范围</legend>
+        <p class="caption" id="scope-note">不勾选时使用全馆参照；勾选后只采用所选展柜各自可用的参照原图。</p>
+        <div id="scope-list" class="check-list"></div>
+      </fieldset>
     </section>
     <section class="panel result" aria-labelledby="result-title">
       <div class="panel-heading"><h2 id="result-title">判读与依据</h2><button id="rerun" disabled>用当前库重判</button></div>
       <div id="outcome" class="outcome">选择试片或绘制一张叶片，提交后查看判读。</div>
       <div id="history" hidden>
         <label for="verdict-list">判读记录</label><select id="verdict-list"></select>
+        <p id="verdict-scope" class="caption scope-line"></p>
       </div>
       <div id="candidates"></div>
       <div id="comparison" hidden>
@@ -60,6 +66,15 @@
         <div class="form-row"><select id="taxon"><option value="">由讲解员选择标本类</option></select>
         <button type="submit" id="add-ref">补录</button></div>
       </form>
+      <details id="cabinets-panel">
+        <summary>展柜柜单与参照归属</summary>
+        <p class="caption">同一分类名可出现在多个展柜；判读只采用所选展柜各自可用的参照。修改柜单不会更改已保存判读的范围。</p>
+        <form id="cabinet-create" class="form-row">
+          <input id="cabinet-title" maxlength="80" placeholder="新展柜名称">
+          <button type="submit">新增展柜</button>
+        </form>
+        <div id="cabinet-list" class="cabinet-list"></div>
+      </details>
     </section>
   </div>
   <footer>虚构标本与合成描图 · 距离越小，形态越接近。</footer>

@@ -22,6 +22,8 @@ PAGES = {"/": "index.html", "/desk.js": "desk.js", "/desk.css": "desk.css"}
 for name in ["index.html", "measure.css", "desk.js", "ui.js", "pictures.js", "archive.js", "envelope.js", "overlay.js", "caliper.js", "draw.js"]:
     PAGES["/measurement/" + name] = "measurement/" + name
 CASE_PATH = re.compile(r"/api/cases/([0-9a-f]{32})(?:/(rerun|enroll))?")
+CABINETS_PATH = "/api/cabinets"
+CABINET_PATH = re.compile(r"/api/cabinets/([A-Za-z0-9_-]{1,64})(?:/(membership))?")
 
 
 def handler_for(desk):
@@ -72,6 +74,9 @@ def handler_for(desk):
         def do_POST(self):
             self.dispatch(urlsplit(self.path), "POST")
 
+        def do_DELETE(self):
+            self.dispatch(urlsplit(self.path), "DELETE")
+
         def dispatch(self, url, method):
             path = url.path
             try:
@@ -83,7 +88,27 @@ def handler_for(desk):
                     return
                 if path == "/api/cases" and method == "POST":
                     body = self.read_object()
-                    self.json_response(desk.submit(body.get("sketch"), body.get("title")), HTTPStatus.CREATED)
+                    self.json_response(
+                        desk.submit(body.get("sketch"), body.get("title"), body.get("scope")),
+                        HTTPStatus.CREATED)
+                    return
+                if path == CABINETS_PATH and method == "POST":
+                    body = self.read_object()
+                    self.json_response(desk.create_cabinet(body.get("title")), HTTPStatus.CREATED)
+                    return
+                cabinet_match = CABINET_PATH.fullmatch(path)
+                if cabinet_match and method == "POST":
+                    cabinet_id, action = cabinet_match.groups()
+                    body = self.read_object()
+                    if action is None:
+                        result = desk.rename_cabinet(cabinet_id, body.get("title"))
+                    else:
+                        result = desk.set_membership(
+                            cabinet_id, body.get("reference_id"), body.get("joined"))
+                    self.json_response(result)
+                    return
+                if cabinet_match and method == "DELETE" and cabinet_match.group(2) is None:
+                    self.json_response(desk.remove_cabinet(cabinet_match.group(1)))
                     return
                 match = CASE_PATH.fullmatch(path)
                 if match:
@@ -93,7 +118,7 @@ def handler_for(desk):
                         return
                     if method == "POST" and action:
                         body = self.read_object()
-                        result = (desk.rerun(case_id) if action == "rerun" else
+                        result = (desk.rerun(case_id, body.get("scope")) if action == "rerun" else
                                   desk.enroll(case_id, body.get("taxon"), body.get("title")))
                         self.json_response(result)
                         return
